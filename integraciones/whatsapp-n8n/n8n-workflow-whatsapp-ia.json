@@ -1,0 +1,1049 @@
+{
+  "name": "papis.app - WhatsApp IA (Evolution David_trabajo + Supabase + Conocimiento Web)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "evolution-david-trabajo",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000001",
+      "name": "Webhook Evolution API",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        160
+      ],
+      "webhookId": "evolution-david-trabajo"
+    },
+    {
+      "parameters": {
+        "jsCode": "const getEnv = (key, fallback) => {\n  try {\n    return typeof $env !== 'undefined' && $env && $env[key]\n      ? String($env[key]).trim()\n      : fallback;\n  } catch {\n    return fallback;\n  }\n};\n\nconst cfg = {\n  supabaseUrl: getEnv('SUPABASE_URL', 'PON_AQUI_TU_SUPABASE_URL').replace(/\\/$/, ''),\n  supabaseKey: getEnv('SUPABASE_SERVICE_ROLE_KEY', 'PON_AQUI_TU_SUPABASE_SERVICE_ROLE_KEY'),\n  geminiApiKey: getEnv('GEMINI_API_KEY', 'PON_AQUI_TU_GEMINI_API_KEY'),\n  geminiModel: getEnv('GEMINI_MODEL', 'gemini-2.5-flash'),\n  evolutionApiKey: getEnv('EVOLUTION_API_KEY', 'PON_AQUI_UNA_CLAVE_SEGURA'),\n  knowledgeApiUrl: getEnv('PAPIS_KNOWLEDGE_URL', 'https://papis.app/api/knowledge'),\n  pauseHoursOnDavidReply: 24\n};\n\nreturn [{\n  json: {\n    cfg,\n    rawEvent: $input.first().json\n  }\n}];"
+      },
+      "id": "10000000-0000-4000-8000-000000000002",
+      "name": "Configuracion Evolution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1040,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst payload = item.rawEvent?.body ?? item.rawEvent ?? {};\n\nconst eventName = String(payload.event || 'messages.upsert').toLowerCase().replace('_', '.');\nif (eventName !== 'messages.upsert') {\n  return [{ json: { valido: false, motivo: `Evento ignorado: ${eventName}` } }];\n}\n\nconst data = Array.isArray(payload.data) ? payload.data[0] : (payload.data || {});\nconst key = data.key || {};\nconst remoteJid = String(key.remoteJid || '');\nconst remoteJidAlt = String(key.remoteJidAlt || '');\nconst fromMe = Boolean(key.fromMe);\n\n// Regla 4a: Ignorar siempre grupos (@g.us), estados y canales\nif (\n  !remoteJid ||\n  remoteJid.includes('@g.us') ||\n  remoteJid === 'status@broadcast' ||\n  remoteJid.includes('@broadcast') ||\n  remoteJid.includes('@newsletter')\n) {\n  return [{ json: { valido: false, motivo: 'Grupo o broadcast ignorado' } }];\n}\n\n// Soporte para @lid en Evolution v2.4 usando remoteJidAlt si está disponible\nconst jidParaTelefono = remoteJid.includes('@lid') && remoteJidAlt.includes('@s.whatsapp.net')\n  ? remoteJidAlt\n  : remoteJid;\n\nif (!jidParaTelefono.includes('@s.whatsapp.net') && !jidParaTelefono.includes('@c.us')) {\n  return [{ json: { valido: false, motivo: `JID no soportado: ${jidParaTelefono}` } }];\n}\n\nlet telefono = jidParaTelefono.split('@')[0].replace(/\\D/g, '');\nif (telefono.startsWith('00')) telefono = telefono.slice(2);\nif (telefono.length === 9 && /^[6789]/.test(telefono)) telefono = `34${telefono}`;\n\nif (!/^[0-9]{10,15}$/.test(telefono)) {\n  return [{ json: { valido: false, motivo: `Teléfono inválido: ${telefono}` } }];\n}\n\nconst msg = data.message || {};\nconst texto = String(\n  msg.conversation ||\n  msg.extendedTextMessage?.text ||\n  msg.imageMessage?.caption ||\n  msg.videoMessage?.caption ||\n  msg.documentMessage?.caption ||\n  msg.buttonsResponseMessage?.selectedDisplayText ||\n  msg.listResponseMessage?.title ||\n  ''\n).trim();\n\nif (!texto) {\n  return [{ json: { valido: false, motivo: 'Mensaje sin texto procesable (audio/sticker/estado)' } }];\n}\n\nconst normalizedText = texto\n  .toLowerCase()\n  .normalize('NFD')\n  .replace(/[\\u0300-\\u036f]/g, '');\n\nconst tieneFraseClave =\n  normalizedText.includes('vengo desde papis.app') ||\n  normalizedText.includes('coming from papis.app');\n\nreturn [{\n  json: {\n    valido: true,\n    telefono,\n    remoteJid,\n    fromMe,\n    pushName: String(data.pushName || '').trim() || null,\n    texto,\n    tieneFraseClave,\n    messageId: String(key.id || '')\n  }\n}];"
+      },
+      "id": "10000000-0000-4000-8000-000000000003",
+      "name": "Normalizar Evento Evolution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -800,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-valido",
+              "leftValue": "={{ $json.valido }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000004",
+      "name": "IF Mensaje Valido",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        160
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "10000000-0000-4000-8000-000000000005",
+      "name": "Ignorar Evento No Valido",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configuracion Evolution').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_contactos?telefono=eq.{{ $('Normalizar Evento Evolution').first().json.telefono }}&select=*",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000006",
+      "name": "Supabase Consultar Contacto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -320,
+        80
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $('Normalizar Evento Evolution').first().json;\nconst cfg = $('Configuracion Evolution').first().json.cfg;\nconst rows = $input.all().map((i) => i.json).filter((r) => r && r.telefono);\nconst contacto = rows[0] || null;\nconst ahora = new Date();\n\n// 1) Mensajes enviados desde el número de David (fromMe: true)\nif (msg.fromMe) {\n  // Anti-bucle: si coincide con el último texto que acaba de mandar la IA hace < 45s, es eco de la IA.\n  const lastAiAt = contacto?.ultima_respuesta_ia_at ? new Date(contacto.ultima_respuesta_ia_at) : null;\n  const diffSec = lastAiAt ? (ahora.getTime() - lastAiAt.getTime()) / 1000 : 9999;\n  const lastAiText = String(contacto?.ultimo_texto_ia || '').trim();\n\n  if (lastAiText && msg.texto.trim() === lastAiText && diffSec >= 0 && diffSec <= 45) {\n    return [{ json: { accion: 'ignorar_silencio', motivo: 'Eco de respuesta propia de la IA' } }];\n  }\n\n  // David escribió manualmente desde el móvil -> pausar IA (24h por defecto; cambiar a null para permanente)\n  const pauseHours = Number(cfg.pauseHoursOnDavidReply || 24);\n  const pausadaHasta = pauseHours > 0\n    ? new Date(ahora.getTime() + pauseHours * 3600 * 1000).toISOString()\n    : null;\n\n  return [{\n    json: {\n      accion: 'pausar_por_david',\n      telefono: msg.telefono,\n      nombre: contacto?.nombre || msg.pushName,\n      origen: contacto?.origen || 'manual_david',\n      es_contacto_conocido: contacto ? Boolean(contacto.es_contacto_conocido) : true,\n      pausada_hasta: pausadaHasta,\n      ultima_interaccion: ahora.toISOString()\n    }\n  }];\n}\n\n// 2) Regla 2: Viene del botón de la web con frase clave -> activar IA y responder\nif (msg.tieneFraseClave) {\n  return [{\n    json: {\n      accion: 'responder_ia',\n      telefono: msg.telefono,\n      nombre: contacto?.nombre || msg.pushName,\n      origen: 'boton_web',\n      es_contacto_conocido: false,\n      pausada_hasta: null,\n      texto: msg.texto,\n      ultima_interaccion: ahora.toISOString()\n    }\n  }];\n}\n\n// 3) Regla 3: Persona nueva (no existe en Supabase) -> marcar ia_activa = true y responder\nif (!contacto) {\n  return [{\n    json: {\n      accion: 'responder_ia',\n      telefono: msg.telefono,\n      nombre: msg.pushName,\n      origen: 'whatsapp_nuevo',\n      es_contacto_conocido: false,\n      pausada_hasta: null,\n      texto: msg.texto,\n      ultima_interaccion: ahora.toISOString()\n    }\n  }];\n}\n\n// 4) Regla 4: Contacto conocido o pausado por David -> silencio\nif (contacto.es_contacto_conocido) {\n  return [{ json: { accion: 'ignorar_silencio', motivo: 'Contacto conocido sin frase clave web' } }];\n}\n\nconst pausaActiva = contacto.pausada_hasta && new Date(contacto.pausada_hasta) > ahora;\nif (!contacto.ia_activa || pausaActiva) {\n  return [{ json: { accion: 'ignorar_silencio', motivo: 'IA pausada para este número' } }];\n}\n\n// Conversación activa previa iniciada por web o persona nueva\nreturn [{\n  json: {\n    accion: 'responder_ia',\n    telefono: msg.telefono,\n    nombre: contacto.nombre || msg.pushName,\n    origen: contacto.origen || 'whatsapp_nuevo',\n    es_contacto_conocido: false,\n    pausada_hasta: null,\n    texto: msg.texto,\n    ultima_interaccion: ahora.toISOString()\n  }\n}];"
+      },
+      "id": "10000000-0000-4000-8000-000000000007",
+      "name": "Evaluar 4 Reglas y Anti-Bucle",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "responder_ia",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "responder_ia"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "pausar_por_david",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pausar_por_david"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "10000000-0000-4000-8000-000000000008",
+      "name": "Switch Accion Reglas",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        160,
+        80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "10000000-0000-4000-8000-000000000009",
+      "name": "Terminar en Silencio",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        420,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuracion Evolution').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_contactos?on_conflict=telefono",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=merge-duplicates,return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ telefono: $('Evaluar 4 Reglas y Anti-Bucle').first().json.telefono, nombre: $('Evaluar 4 Reglas y Anti-Bucle').first().json.nombre, ia_activa: false, es_contacto_conocido: $('Evaluar 4 Reglas y Anti-Bucle').first().json.es_contacto_conocido, origen: $('Evaluar 4 Reglas y Anti-Bucle').first().json.origen, pausada_hasta: $('Evaluar 4 Reglas y Anti-Bucle').first().json.pausada_hasta, ultima_interaccion: $('Evaluar 4 Reglas y Anti-Bucle').first().json.ultima_interaccion }) }}",
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000010",
+      "name": "Supabase Pausar IA por David",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        420,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuracion Evolution').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_contactos?on_conflict=telefono",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=merge-duplicates,return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ telefono: $('Evaluar 4 Reglas y Anti-Bucle').first().json.telefono, nombre: $('Evaluar 4 Reglas y Anti-Bucle').first().json.nombre, ia_activa: true, es_contacto_conocido: false, origen: $('Evaluar 4 Reglas y Anti-Bucle').first().json.origen, pausada_hasta: null, ultima_interaccion: $('Evaluar 4 Reglas y Anti-Bucle').first().json.ultima_interaccion }) }}",
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000011",
+      "name": "Supabase Activar Contacto IA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        420,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configuracion Evolution').first().json.cfg.knowledgeApiUrl }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "10000000-0000-4000-8000-000000000012",
+      "name": "Obtener Base Conocimiento Web",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -40
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configuracion Evolution').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_historial?telefono=eq.{{ $('Evaluar 4 Reglas y Anti-Bucle').first().json.telefono }}&select=rol,mensaje,created_at&order=created_at.desc&limit=8",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000013",
+      "name": "Supabase Leer Historial",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        -40
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const decision = $('Evaluar 4 Reglas y Anti-Bucle').first().json;\nconst kbRes = $('Obtener Base Conocimiento Web').first().json;\nconst histItems = $input.all()\n  .map((i) => i.json)\n  .filter((r) => r && r.rol && r.mensaje)\n  .reverse();\n\nconst FALLBACK_SYSTEM = `Eres David Tech, la IA de David Papis en papis.app (Marbella). Responde por WhatsApp con naturalidad en español de España (o en el idioma en que te escriban), breve y directo (2-3 frases). Usa estos datos reales:\n- Web Estándar en Astro: 1.800€ + IVA (10-15 días, pago 50%/50%). Mantenimiento Estático 50€/mes + IVA, Keystatic 80€/mes + IVA. SEO Básico 190€/mes + IVA, SEO Avanzado 290€/mes + IVA.\n- Software a medida ERP/CRM: desde 6.000€ (web conectada desde 3.000€). Propiedad 100% del cliente, sin licencias por usuario.\n- Servicio Técnico a domicilio: Marbella 45€/h, San Pedro 50€/h, Estepona 65€/h, NAS Synology 100€/h, traspaso iPhone 120€. Soporte remoto mundial con RustDesk.\n- Si no sabes un dato concreto, di amablemente que David le responderá personalmente en cuanto vea este chat.`;\n\nlet systemInstruction = kbRes?.systemInstruction || FALLBACK_SYSTEM;\nsystemInstruction += `\\n\\nCONTEXTO WHATSAPP: Estás respondiendo directamente por WhatsApp (instancia de David). NO envíes enlaces wa.me diciéndole que abra WhatsApp porque ya está hablando por WhatsApp. Si no sabes la respuesta, dile con naturalidad que se lo consultas a David y le responde por aquí en cuanto lo vea. Nombre conocido del contacto: ${decision.nombre || 'desconocido'}.`;\n\nconst contents = histItems.map((h) => ({\n  role: h.rol === 'model' ? 'model' : 'user',\n  parts: [{ text: String(h.mensaje) }]\n}));\n\ncontents.push({\n  role: 'user',\n  parts: [{ text: decision.texto }]\n});\n\nreturn [{\n  json: {\n    geminiBody: {\n      system_instruction: {\n        parts: [{ text: systemInstruction }]\n      },\n      contents,\n      generationConfig: {\n        temperature: 0.7,\n        maxOutputTokens: 320\n      }\n    }\n  }\n}];"
+      },
+      "id": "10000000-0000-4000-8000-000000000014",
+      "name": "Preparar Prompt IA WhatsApp",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Configuracion Evolution').first().json.cfg.geminiModel }}:generateContent?key={{ $('Configuracion Evolution').first().json.cfg.geminiApiKey }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.geminiBody) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "10000000-0000-4000-8000-000000000015",
+      "name": "Gemini Generar Respuesta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1380,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst rawText = res?.candidates?.[0]?.content?.parts?.[0]?.text || '';\nconst replyText = String(rawText).trim() || '¡Hola! Gracias por escribir a papis.app. David revisará tu mensaje personalmente en cuanto pueda.';\n\nreturn [{\n  json: {\n    replyText,\n    nowIso: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "10000000-0000-4000-8000-000000000016",
+      "name": "Extraer Respuesta IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $('Configuracion Evolution').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_contactos?telefono=eq.{{ $('Evaluar 4 Reglas y Anti-Bucle').first().json.telefono }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ultimo_texto_ia: $('Extraer Respuesta IA').first().json.replyText, ultima_respuesta_ia_at: $('Extraer Respuesta IA').first().json.nowIso, ultima_interaccion: $('Extraer Respuesta IA').first().json.nowIso }) }}",
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000017",
+      "name": "Supabase Registrar Anti-Bucle",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1860,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://192.168.1.150:8080/message/sendText/David_trabajo",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Configuracion Evolution').first().json.cfg.evolutionApiKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Evaluar 4 Reglas y Anti-Bucle').first().json.telefono, text: $('Extraer Respuesta IA').first().json.replyText }) }}",
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000018",
+      "name": "Evolution Enviar WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2100,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuracion Evolution').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_historial",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Configuracion Evolution').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify([ { telefono: $('Evaluar 4 Reglas y Anti-Bucle').first().json.telefono, rol: 'user', mensaje: $('Evaluar 4 Reglas y Anti-Bucle').first().json.texto }, { telefono: $('Evaluar 4 Reglas y Anti-Bucle').first().json.telefono, rol: 'model', mensaje: $('Extraer Respuesta IA').first().json.replyText } ]) }}",
+        "options": {}
+      },
+      "id": "10000000-0000-4000-8000-000000000019",
+      "name": "Supabase Guardar Historial",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2340,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "papis-formulario-web",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Webhook Formulario Web",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        660
+      ],
+      "webhookId": "papis-formulario-web"
+    },
+    {
+      "parameters": {
+        "jsCode": "const getEnv = (key, fallback) => {\n  try {\n    return typeof $env !== 'undefined' && $env && $env[key]\n      ? String($env[key]).trim()\n      : fallback;\n  } catch {\n    return fallback;\n  }\n};\n\nconst cfg = {\n  supabaseUrl: getEnv('SUPABASE_URL', 'PON_AQUI_TU_SUPABASE_URL').replace(/\\/$/, ''),\n  supabaseKey: getEnv('SUPABASE_SERVICE_ROLE_KEY', 'PON_AQUI_TU_SUPABASE_SERVICE_ROLE_KEY'),\n  geminiApiKey: getEnv('GEMINI_API_KEY', 'PON_AQUI_TU_GEMINI_API_KEY'),\n  geminiModel: getEnv('GEMINI_MODEL', 'gemini-2.5-flash'),\n  evolutionApiKey: getEnv('EVOLUTION_API_KEY', 'PON_AQUI_UNA_CLAVE_SEGURA'),\n  knowledgeApiUrl: getEnv('PAPIS_KNOWLEDGE_URL', 'https://papis.app/api/knowledge'),\n  n8nWebhookSecret: getEnv('N8N_WEBHOOK_SECRET', '')\n};\n\nconst raw = $input.first().json;\nconst body = raw.body ?? raw;\nconst headers = raw.headers || {};\n\nif (cfg.n8nWebhookSecret) {\n  const incomingSecret = String(headers['x-webhook-secret'] || headers['X-Webhook-Secret'] || '').trim();\n  if (incomingSecret !== cfg.n8nWebhookSecret) {\n    return [{ json: { cfg, valido: false, motivo: 'Secret inválido' } }];\n  }\n}\n\nlet telefono = String(body.telefono || body.contacto_original || '').replace(/\\D/g, '');\nif (telefono.startsWith('00')) telefono = telefono.slice(2);\nif (telefono.length === 9 && /^[6789]/.test(telefono)) telefono = `34${telefono}`;\n\nif (!/^[0-9]{10,15}$/.test(telefono)) {\n  return [{ json: { cfg, valido: false, motivo: 'Lead sin teléfono válido para WhatsApp' } }];\n}\n\nreturn [{\n  json: {\n    cfg,\n    valido: true,\n    telefono,\n    nombre: String(body.nombre || '').trim() || 'cliente',\n    servicio: String(body.servicio || 'web').trim(),\n    asunto: String(body.asunto || 'Consulta desde papis.app').trim(),\n    mensaje: String(body.mensaje || '').trim(),\n    origen: String(body.origen || 'formulario_web'),\n    ahora: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000002",
+      "name": "Validar Lead Formulario Web",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1040,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-lead-valido",
+              "leftValue": "={{ $json.valido }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000003",
+      "name": "IF Lead Tiene Telefono",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -800,
+        660
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000004",
+      "name": "Ignorar Lead Sin Telefono",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Validar Lead Formulario Web').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_contactos?on_conflict=telefono",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Validar Lead Formulario Web').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Validar Lead Formulario Web').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=merge-duplicates,return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ telefono: $('Validar Lead Formulario Web').first().json.telefono, nombre: $('Validar Lead Formulario Web').first().json.nombre, ia_activa: true, es_contacto_conocido: false, origen: 'formulario_web', pausada_hasta: null, ultima_interaccion: $('Validar Lead Formulario Web').first().json.ahora }) }}",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000005",
+      "name": "Supabase Activar Lead Web",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -560,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Validar Lead Formulario Web').first().json.cfg.knowledgeApiUrl }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000006",
+      "name": "Obtener Base Conocimiento Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -320,
+        580
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $('Validar Lead Formulario Web').first().json;\nconst kbRes = $input.first().json;\n\nconst FALLBACK_SYSTEM = `Eres David Tech, la IA de David Papis en papis.app (Marbella). Responde breve y cercano por WhatsApp (2-4 frases). Usa datos reales: Web Estándar 1.800€ + IVA, Software ERP/CRM desde 6.000€, Servicio Técnico 45€/h Marbella / 50€/h San Pedro / 65€/h Estepona / Synology 100€/h / iPhone 120€.`;\n\nlet systemInstruction = kbRes?.systemInstruction || FALLBACK_SYSTEM;\nsystemInstruction += '\\n\\nCONTEXTO FORMULARIO WEB: El usuario acaba de enviar el formulario de contacto en papis.app. Salúdalo por su nombre por WhatsApp, confírmale que hemos recibido su consulta, dale una orientación breve y real basada en la BASE DE CONOCIMIENTO, y hazle 1 pregunta corta para avanzar. NO pongas enlaces wa.me porque ya le estás escribiendo por WhatsApp.';\n\nconst promptUsuario = `Datos del formulario web:\\n- Nombre: ${lead.nombre}\\n- Servicio: ${lead.servicio}\\n- Asunto: ${lead.asunto}\\n- Mensaje: ${lead.mensaje || '(Sin mensaje adicional)'}`;\n\nreturn [{\n  json: {\n    promptUsuario,\n    geminiBody: {\n      system_instruction: {\n        parts: [{ text: systemInstruction }]\n      },\n      contents: [\n        {\n          role: 'user',\n          parts: [{ text: promptUsuario }]\n        }\n      ],\n      generationConfig: {\n        temperature: 0.7,\n        maxOutputTokens: 320\n      }\n    }\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000007",
+      "name": "Preparar Prompt IA Lead Web",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Validar Lead Formulario Web').first().json.cfg.geminiModel }}:generateContent?key={{ $('Validar Lead Formulario Web').first().json.cfg.geminiApiKey }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.geminiBody) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000008",
+      "name": "Gemini Generar Bienvenida Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        160,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst lead = $('Validar Lead Formulario Web').first().json;\nconst rawText = res?.candidates?.[0]?.content?.parts?.[0]?.text || '';\nconst replyText = String(rawText).trim() || `¡Hola ${lead.nombre}! Hemos recibido tu consulta en papis.app sobre ${lead.asunto}. ¿Cuándo te vendría bien que lo comentemos?`;\n\nreturn [{\n  json: {\n    replyText,\n    nowIso: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000009",
+      "name": "Extraer Respuesta IA Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $('Validar Lead Formulario Web').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_contactos?telefono=eq.{{ $('Validar Lead Formulario Web').first().json.telefono }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Validar Lead Formulario Web').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Validar Lead Formulario Web').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ultimo_texto_ia: $('Extraer Respuesta IA Lead').first().json.replyText, ultima_respuesta_ia_at: $('Extraer Respuesta IA Lead').first().json.nowIso, ultima_interaccion: $('Extraer Respuesta IA Lead').first().json.nowIso }) }}",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000010",
+      "name": "Supabase Registrar Anti-Bucle Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://192.168.1.150:8080/message/sendText/David_trabajo",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Validar Lead Formulario Web').first().json.cfg.evolutionApiKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Validar Lead Formulario Web').first().json.telefono, text: $('Extraer Respuesta IA Lead').first().json.replyText }) }}",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000011",
+      "name": "Evolution Enviar WhatsApp Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Validar Lead Formulario Web').first().json.cfg.supabaseUrl }}/rest/v1/whatsapp_historial",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Validar Lead Formulario Web').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Validar Lead Formulario Web').first().json.cfg.supabaseKey }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify([ { telefono: $('Validar Lead Formulario Web').first().json.telefono, rol: 'user', mensaje: $('Preparar Prompt IA Lead Web').first().json.promptUsuario }, { telefono: $('Validar Lead Formulario Web').first().json.telefono, rol: 'model', mensaje: $('Extraer Respuesta IA Lead').first().json.replyText } ]) }}",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000012",
+      "name": "Supabase Guardar Historial Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        580
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Evolution API": {
+      "main": [
+        [
+          {
+            "node": "Configuracion Evolution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuracion Evolution": {
+      "main": [
+        [
+          {
+            "node": "Normalizar Evento Evolution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar Evento Evolution": {
+      "main": [
+        [
+          {
+            "node": "IF Mensaje Valido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Mensaje Valido": {
+      "main": [
+        [
+          {
+            "node": "Supabase Consultar Contacto",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignorar Evento No Valido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Consultar Contacto": {
+      "main": [
+        [
+          {
+            "node": "Evaluar 4 Reglas y Anti-Bucle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluar 4 Reglas y Anti-Bucle": {
+      "main": [
+        [
+          {
+            "node": "Switch Accion Reglas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Accion Reglas": {
+      "main": [
+        [
+          {
+            "node": "Supabase Activar Contacto IA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Supabase Pausar IA por David",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Terminar en Silencio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Activar Contacto IA": {
+      "main": [
+        [
+          {
+            "node": "Obtener Base Conocimiento Web",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener Base Conocimiento Web": {
+      "main": [
+        [
+          {
+            "node": "Supabase Leer Historial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Leer Historial": {
+      "main": [
+        [
+          {
+            "node": "Preparar Prompt IA WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Prompt IA WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Gemini Generar Respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Generar Respuesta": {
+      "main": [
+        [
+          {
+            "node": "Extraer Respuesta IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer Respuesta IA": {
+      "main": [
+        [
+          {
+            "node": "Supabase Registrar Anti-Bucle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Registrar Anti-Bucle": {
+      "main": [
+        [
+          {
+            "node": "Evolution Enviar WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evolution Enviar WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Supabase Guardar Historial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Formulario Web": {
+      "main": [
+        [
+          {
+            "node": "Validar Lead Formulario Web",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Lead Formulario Web": {
+      "main": [
+        [
+          {
+            "node": "IF Lead Tiene Telefono",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Lead Tiene Telefono": {
+      "main": [
+        [
+          {
+            "node": "Supabase Activar Lead Web",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignorar Lead Sin Telefono",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Activar Lead Web": {
+      "main": [
+        [
+          {
+            "node": "Obtener Base Conocimiento Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener Base Conocimiento Lead": {
+      "main": [
+        [
+          {
+            "node": "Preparar Prompt IA Lead Web",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Prompt IA Lead Web": {
+      "main": [
+        [
+          {
+            "node": "Gemini Generar Bienvenida Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Generar Bienvenida Lead": {
+      "main": [
+        [
+          {
+            "node": "Extraer Respuesta IA Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer Respuesta IA Lead": {
+      "main": [
+        [
+          {
+            "node": "Supabase Registrar Anti-Bucle Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Registrar Anti-Bucle Lead": {
+      "main": [
+        [
+          {
+            "node": "Evolution Enviar WhatsApp Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evolution Enviar WhatsApp Lead": {
+      "main": [
+        [
+          {
+            "node": "Supabase Guardar Historial Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

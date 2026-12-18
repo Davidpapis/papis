@@ -165,6 +165,32 @@ export function buildCreativeWorkSchema(params: {
   };
 }
 
+export const WHATSAPP_TRIGGER_ES = 'Hola, vengo desde papis.app y tengo una consulta:';
+export const WHATSAPP_TRIGGER_EN = "Hi, I'm coming from papis.app and I have a question:";
+
+/**
+ * Normaliza un número de teléfono al formato internacional de dígitos requerido por WhatsApp / Evolution API (ej. 34652918061).
+ * Devuelve null si el texto no corresponde a un teléfono válido.
+ */
+export function normalizeWhatsAppPhone(raw: string): string | null {
+  let digits = raw.replace(/\D/g, '');
+  if (!digits) return null;
+
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+
+  if (digits.length === 9 && /^[6789]/.test(digits)) {
+    digits = `34${digits}`;
+  }
+
+  if (digits.length < 10 || digits.length > 15) {
+    return null;
+  }
+
+  return digits;
+}
+
 export function buildWhatsAppUrl(message: string): string {
   return `https://wa.me/${siteSettings.whatsappNumber}?text=${encodeURIComponent(message)}`;
 }

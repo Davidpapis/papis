@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { sendTelegramMessage } from '../../lib/telegram';
+import { normalizeWhatsAppPhone } from '../../lib/seo';
 
 export const prerender = false;
 
@@ -78,14 +79,62 @@ export const POST: APIRoute = async ({ request }) => {
     );
     if (telegramOk) deliveredVia.push('telegram');
 
-    const webhookUrl = import.meta.env.CONTACT_WEBHOOK_URL?.trim();
+    const webhookUrl = process.env.CONTACT_WEBHOOK_URL?.trim() || import.meta.env.CONTACT_WEBHOOK_URL?.trim();
     if (webhookUrl) {
-      const resp = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(lead),
-      });
-      if (resp.ok) deliveredVia.push('webhook');
+      try {
+        const resp = await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(lead),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (resp.ok) deliveredVia.push('webhook');
+        else console.error('CONTACT_WEBHOOK_URL respondió con error:', resp.status);
+      } catch (err) {
+        console.error('Error enviando lead a CONTACT_WEBHOOK_URL:', err);
+      }
+    }
+
+    const n8nWebhookUrl =
+      process.env.N8N_CONTACT_WEBHOOK_URL?.trim() ||
+      import.meta.env.N8N_CONTACT_WEBHOOK_URL?.trim();
+    const n8nSecret =
+      process.env.N8N_WEBHOOK_SECRET?.trim() || import.meta.env.N8N_WEBHOOK_SECRET?.trim();
+
+    if (n8nWebhookUrl) {
+      try {
+        const normalizedPhone = normalizeWhatsAppPhone(lead.contact);
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (n8nSecret) {
+          headers['x-webhook-secret'] = n8nSecret;
+        }
+
+        const resp = await fetch(n8nWebhookUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            id: lead.id,
+            createdAt: lead.createdAt,
+            nombre: lead.name,
+            telefono: normalizedPhone,
+            contacto_original: lead.contact,
+            servicio: lead.service,
+            asunto: lead.subject,
+            mensaje: lead.message,
+            origen: 'formulario_web',
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (resp.ok) {
+          deliveredVia.push('n8n');
+        } else {
+          console.error('N8N_CONTACT_WEBHOOK_URL respondió con error:', resp.status);
+        }
+      } catch (err) {
+        console.error('Error enviando lead a N8N_CONTACT_WEBHOOK_URL:', err);
+      }
     }
 
     const resendKey = import.meta.env.RESEND_API_KEY?.trim();

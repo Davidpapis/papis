@@ -133,11 +133,17 @@ export default function ContactFormIsland({
   };
 
   const buildWhatsAppHref = () => {
+    const intro = isEn
+      ? "Hi, I'm coming from papis.app and I have a question:"
+      : 'Hola, vengo desde papis.app y tengo una consulta:';
     const text = [
-      `Hola papis.app, soy ${name.trim() || 'un nuevo cliente'}.`,
-      `Necesidad: ${subject || formPalette.label}`,
-      contact.trim() ? `Contacto: ${contact.trim()}` : '',
-      message.trim() ? `Detalles: ${message.trim()}` : '',
+      intro,
+      name.trim() ? (isEn ? `Name: ${name.trim()}` : `Nombre: ${name.trim()}`) : '',
+      subject.trim() || formPalette.label
+        ? `${isEn ? 'Topic' : 'Necesidad'}: ${subject.trim() || formPalette.label}`
+        : '',
+      contact.trim() ? `${isEn ? 'Contact' : 'Contacto'}: ${contact.trim()}` : '',
+      message.trim() ? `${isEn ? 'Details' : 'Detalles'}: ${message.trim()}` : '',
     ]
       .filter(Boolean)
       .join('\n');

@@ -198,7 +198,9 @@ export default function FloatingAssistantIsland({
       : '/assets/optimized/avatar-ia-static.webp';
 
   const whatsappUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
-    'Hola papis.app, quiero pedir información sobre vuestros servicios en Marbella.'
+    isEn
+      ? "Hi, I'm coming from papis.app and I have a question: "
+      : 'Hola, vengo desde papis.app y tengo una consulta: '
   )}`;
 
   useEffect(() => {
